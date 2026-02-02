@@ -1,30 +1,5 @@
-import Database from 'better-sqlite3'
-import path from 'path'
-
-const dbPath = path.join(process.cwd(), 'data', 'kanban.db')
-
-// Ensure data directory exists
-import fs from 'fs'
-const dataDir = path.dirname(dbPath)
-if (!fs.existsSync(dataDir)) {
-  fs.mkdirSync(dataDir, { recursive: true })
-}
-
-const db = new Database(dbPath)
-
-// Initialize tables
-db.exec(`
-  CREATE TABLE IF NOT EXISTS tasks (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    title TEXT NOT NULL,
-    description TEXT DEFAULT '',
-    status TEXT NOT NULL DEFAULT 'pending',
-    priority TEXT DEFAULT 'medium',
-    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-    position INTEGER DEFAULT 0
-  )
-`)
+// Simple in-memory store for Vercel compatibility
+// TODO: Replace with Vercel Postgres for persistence
 
 export interface Task {
   id: number
@@ -37,43 +12,51 @@ export interface Task {
   position: number
 }
 
+// In-memory store (resets on each cold start - for demo only)
+let tasks: Task[] = []
+let nextId = 1
+
 export function getAllTasks(): Task[] {
-  return db.prepare('SELECT * FROM tasks ORDER BY position ASC, created_at DESC').all() as Task[]
+  return [...tasks].sort((a, b) => a.position - b.position || 
+    new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
 }
 
 export function getTasksByStatus(status: string): Task[] {
-  return db.prepare('SELECT * FROM tasks WHERE status = ? ORDER BY position ASC').all(status) as Task[]
+  return tasks.filter(t => t.status === status).sort((a, b) => a.position - b.position)
 }
 
 export function createTask(title: string, description: string = '', priority: string = 'medium'): Task {
-  const result = db.prepare(
-    'INSERT INTO tasks (title, description, priority, status) VALUES (?, ?, ?, ?)'
-  ).run(title, description, priority, 'pending')
-  
-  return db.prepare('SELECT * FROM tasks WHERE id = ?').get(result.lastInsertRowid) as Task
+  const task: Task = {
+    id: nextId++,
+    title,
+    description,
+    status: 'pending',
+    priority: priority as Task['priority'],
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+    position: tasks.length
+  }
+  tasks.push(task)
+  return task
 }
 
 export function updateTask(id: number, updates: Partial<Task>): Task | null {
-  const fields: string[] = []
-  const values: any[] = []
+  const index = tasks.findIndex(t => t.id === id)
+  if (index === -1) return null
   
-  if (updates.title !== undefined) { fields.push('title = ?'); values.push(updates.title) }
-  if (updates.description !== undefined) { fields.push('description = ?'); values.push(updates.description) }
-  if (updates.status !== undefined) { fields.push('status = ?'); values.push(updates.status) }
-  if (updates.priority !== undefined) { fields.push('priority = ?'); values.push(updates.priority) }
-  if (updates.position !== undefined) { fields.push('position = ?'); values.push(updates.position) }
-  
-  fields.push('updated_at = CURRENT_TIMESTAMP')
-  values.push(id)
-  
-  db.prepare(`UPDATE tasks SET ${fields.join(', ')} WHERE id = ?`).run(...values)
-  
-  return db.prepare('SELECT * FROM tasks WHERE id = ?').get(id) as Task | null
+  tasks[index] = {
+    ...tasks[index],
+    ...updates,
+    updated_at: new Date().toISOString()
+  }
+  return tasks[index]
 }
 
 export function deleteTask(id: number): boolean {
-  const result = db.prepare('DELETE FROM tasks WHERE id = ?').run(id)
-  return result.changes > 0
+  const index = tasks.findIndex(t => t.id === id)
+  if (index === -1) return false
+  tasks.splice(index, 1)
+  return true
 }
 
-export default db
+export default { getAllTasks, getTasksByStatus, createTask, updateTask, deleteTask }
